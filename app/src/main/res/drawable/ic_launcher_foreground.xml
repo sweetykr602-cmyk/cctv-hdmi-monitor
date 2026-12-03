@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monitor Frame -->
+    <path
+        android:fillColor="#90A4AE"
+        android:pathData="M24,28h60c3.3,0 6,2.7 6,6v34c0,3.3 -2.7,6 -6,6H24c-3.3,0 -6,-2.7 -6,-6V34C18,30.7 20.7,28 24,28z" />
+
+    <!-- Inner Screen -->
+    <path
+        android:fillColor="#09131A"
+        android:pathData="M27,32h54c1.1,0 2,0.9 2,2v28c0,1.1 -0.9,2 -2,2H27c-1.1,0 -2,-0.9 -2,-2V34C25,32.9 25.9,32 27,32z" />
+
+    <!-- HUD Corner Brackets -->
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M30,36h8v2h-6v6h-2zM70,36h8v8h-2v-6h-6zM30,54h2v6h6v2h-8zM76,54h2v8h-8v-2h6z" />
+
+    <!-- Red Live Dot -->
+    <path
+        android:fillColor="#FF2A2A"
+        android:pathData="M73,40m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+
+    <!-- Outer Green Lens Ring -->
+    <path
+        android:fillColor="#00FF88"
+        android:pathData="M54,37.5c-5.8,0 -10.5,4.7 -10.5,10.5s4.7,10.5 10.5,10.5s10.5,-4.7 10.5,-10.5S59.8,37.5 54,37.5zM54,55.5c-4.1,0 -7.5,-3.4 -7.5,-7.5s3.4,-7.5 7.5,-7.5s7.5,3.4 7.5,7.5S58.1,55.5 54,55.5z" />
+
+    <!-- Inner Dark Lens -->
+    <path
+        android:fillColor="#102027"
+        android:pathData="M54,42.5c-3,0 -5.5,2.5 -5.5,5.5s2.5,5.5 5.5,5.5s5.5,-2.5 5.5,-5.5S57,42.5 54,42.5z" />
+
+    <!-- Lens Center Highlight -->
+    <path
+        android:fillColor="#E0F7FA"
+        android:pathData="M54,46c-1.1,0 -2,0.9 -2,2s0.9,2 2,2s2,-0.9 2,-2S55.1,46 54,46z" />
+
+    <!-- Monitor Stand -->
+    <path
+        android:fillColor="#607D8B"
+        android:pathData="M47,74h14l2,5H45zM40,79h28v3H40z" />
+</vector>
