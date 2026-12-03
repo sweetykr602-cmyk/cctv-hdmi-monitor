@@ -1,69 +1,85 @@
 package com.cctv.hdmimonitor;
 
-import android.Manifest;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
-import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.Paint;
 import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbEndpoint;
 import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.Button;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
 
-import java.util.ArrayList;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.HashMap;
-import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends AppCompatActivity implements SurfaceHolder.Callback {
 
-    private static final int REQ_PERMISSIONS = 1001;
     private static final String ACTION_USB_PERMISSION = "com.cctv.hdmimonitor.USB_PERMISSION";
-    private static final int USB_CLASS_VIDEO = 14;
 
-    private TextView tvStatus;
-    private LinearLayout topBar;
-    private LinearLayout guideBox;
-    private SurfaceView surfaceView;
-    private SurfaceHolder surfaceHolder;
-    private boolean isLandscape = true;
     private UsbManager usbManager;
-    private UsbDeviceConnection activeConnection;
-    private UsbInterface claimedInterface;
-    private Thread streamThread;
-    private final AtomicBoolean isStreaming = new AtomicBoolean(false);
+    private UsbDevice connectedDevice;
+    private UsbDeviceConnection usbConnection;
+    private UsbInterface videoInterface;
+    private UsbEndpoint bulkInEndpoint;
+
+    private SurfaceView videoSurface;
+    private LinearLayout guideOverlay;
+    private LinearLayout topBar;
+    private TextView statusText;
+    private Button btnRotate;
+    private Button btnSnap;
+    private Button btnHideBar;
+
+    private final AtomicBoolean isReading = new AtomicBoolean(false);
+    private Thread readerThread;
+    private boolean isPortrait = true;
 
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
-            if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)
-                    || UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)
-                    || ACTION_USB_PERMISSION.equals(action)) {
-                checkConnectedUsbDevices();
+            if (ACTION_USB_PERMISSION.equals(action)) {
+                UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                if (granted && device != null) {
+                    setupUsbDevice(device);
+                } else {
+                    updateStatus("USB permission denied");
+                }
+            } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
+                scanAndConnectUsb();
+            } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                if (device != null && device.equals(connectedDevice)) {
+                    releaseUsb();
+                    updateStatus("HDMI Capture Card disconnected");
+                }
             }
         }
     };
@@ -71,234 +87,226 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        getWindow().setFlags(
-                WindowManager.LayoutParams.FLAG_FULLSCREEN,
-                WindowManager.LayoutParams.FLAG_FULLSCREEN
-        );
-
         setContentView(R.layout.activity_main);
 
         usbManager = (UsbManager) getSystemService(Context.USB_SERVICE);
 
-        tvStatus = findViewById(R.id.tv_status);
+        videoSurface = findViewById(R.id.video_surface);
+        guideOverlay = findViewById(R.id.guide_overlay);
         topBar = findViewById(R.id.top_bar);
-        guideBox = findViewById(R.id.guide_box);
-        surfaceView = findViewById(R.id.uvc_surface_view);
-        surfaceHolder = surfaceView.getHolder();
-        surfaceHolder.addCallback(this);
+        statusText = findViewById(R.id.status_text);
+        btnRotate = findViewById(R.id.btn_rotate);
+        btnSnap = findViewById(R.id.btn_snap);
+        btnHideBar = findViewById(R.id.btn_hide_bar);
 
-        Button btnRotate = findViewById(R.id.btn_rotate);
-        Button btnFullscreen = findViewById(R.id.btn_fullscreen);
-        FrameLayout container = findViewById(R.id.camera_container);
+        videoSurface.getHolder().addCallback(this);
 
         btnRotate.setOnClickListener(v -> {
-            if (isLandscape) {
-                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-                isLandscape = false;
-            } else {
-                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-                isLandscape = true;
-            }
+            isPortrait = !isPortrait;
+            setRequestedOrientation(isPortrait
+                    ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         });
 
-        btnFullscreen.setOnClickListener(v -> {
-            topBar.setVisibility(View.GONE);
-            Toast.makeText(this, "Screen par tap karke bar wapas layein", Toast.LENGTH_SHORT).show();
-        });
+        btnSnap.setOnClickListener(v -> captureSnapshot());
 
-        container.setOnClickListener(v -> {
-            if (topBar.getVisibility() == View.GONE) {
+        btnHideBar.setOnClickListener(v -> topBar.setVisibility(View.GONE));
+
+        guideOverlay.setOnClickListener(v -> {
+            if (topBar.getVisibility() != View.VISIBLE) {
                 topBar.setVisibility(View.VISIBLE);
             }
         });
 
-        checkAndRequestPermissions();
-    }
-
-    @Override
-    protected void onStart() {
-        super.onStart();
         IntentFilter filter = new IntentFilter();
+        filter.addAction(ACTION_USB_PERMISSION);
         filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
         filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
-        filter.addAction(ACTION_USB_PERMISSION);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
             registerReceiver(usbReceiver, filter);
         }
-        checkConnectedUsbDevices();
+
+        scanAndConnectUsb();
     }
 
-    @Override
-    protected void onStop() {
-        super.onStop();
-        stopUsbStream();
-        try {
-            unregisterReceiver(usbReceiver);
-        } catch (IllegalArgumentException ignored) {
+    private void captureSnapshot() {
+        View rootView = getWindow().getDecorView().getRootView();
+        int width = rootView.getWidth();
+        int height = rootView.getHeight();
+        if (width <= 0 || height <= 0) {
+            Toast.makeText(this, "Screen ready nahi hai", Toast.LENGTH_SHORT).show();
+            return;
         }
+
+        int previousBarVisibility = topBar.getVisibility();
+        topBar.setVisibility(View.INVISIBLE);
+
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        rootView.draw(canvas);
+
+        topBar.setVisibility(previousBarVisibility);
+
+        String timeStamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(new Date());
+        String fileName = "CamLink_" + timeStamp + ".png";
+
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Images.Media.DISPLAY_NAME, fileName);
+        values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/CamLinkHDMI");
+            values.put(MediaStore.Images.Media.IS_PENDING, 1);
+        }
+
+        ContentResolver resolver = getContentResolver();
+        Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+
+        if (uri != null) {
+            try (OutputStream out = resolver.openOutputStream(uri)) {
+                if (out != null && bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        values.clear();
+                        values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                        resolver.update(uri, values, null, null);
+                    }
+                    Toast.makeText(this, "Snap saved: " + fileName, Toast.LENGTH_SHORT).show();
+                } else {
+                    resolver.delete(uri, null, null);
+                    Toast.makeText(this, "Snap save nahi ho paya", Toast.LENGTH_SHORT).show();
+                }
+            } catch (Exception e) {
+                resolver.delete(uri, null, null);
+                Toast.makeText(this, "Snap error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            }
+        } else {
+            Toast.makeText(this, "Storage URI nahi ban paya", Toast.LENGTH_SHORT).show();
+        }
+
+        bitmap.recycle();
     }
 
-    private void checkConnectedUsbDevices() {
-        if (usbManager == null) return;
+    private void scanAndConnectUsb() {
         HashMap<String, UsbDevice> deviceList = usbManager.getDeviceList();
         if (deviceList == null || deviceList.isEmpty()) {
-            stopUsbStream();
-            tvStatus.setText("Waiting for HDMI Capture Card...");
-            guideBox.setVisibility(View.VISIBLE);
+            updateStatus("Waiting for HDMI Capture Card...");
             return;
         }
 
         for (UsbDevice device : deviceList.values()) {
-            String name = device.getProductName() != null ? device.getProductName() : "USB Capture Device";
-            if (usbManager.hasPermission(device)) {
-                guideBox.setVisibility(View.GONE);
-                openUsbVideoDevice(device, name);
-                return;
-            } else {
-                int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                        ? PendingIntent.FLAG_IMMUTABLE : 0;
-                PendingIntent permissionIntent = PendingIntent.getBroadcast(
-                        this, 0, new Intent(ACTION_USB_PERMISSION), flags
-                );
-                usbManager.requestPermission(device, permissionIntent);
-                tvStatus.setText("Requesting USB Permission: " + name);
+            if (isLikelyVideoCaptureDevice(device)) {
+                if (usbManager.hasPermission(device)) {
+                    setupUsbDevice(device);
+                } else {
+                    updateStatus("Requesting USB permission...");
+                    int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                            ? PendingIntent.FLAG_MUTABLE
+                            : 0;
+                    PendingIntent permissionIntent = PendingIntent.getBroadcast(
+                            this, 0, new Intent(ACTION_USB_PERMISSION), flags);
+                    usbManager.requestPermission(device, permissionIntent);
+                }
                 return;
             }
         }
+        updateStatus("No HDMI Capture Card found");
     }
 
-    private void openUsbVideoDevice(UsbDevice device, String name) {
-        stopUsbStream();
-
-        UsbInterface videoInterface = null;
-        UsbEndpoint bulkInEndpoint = null;
-
+    private boolean isLikelyVideoCaptureDevice(UsbDevice device) {
+        if (device.getDeviceClass() == UsbConstants.USB_CLASS_VIDEO) {
+            return true;
+        }
         for (int i = 0; i < device.getInterfaceCount(); i++) {
             UsbInterface intf = device.getInterface(i);
-            if (intf.getInterfaceClass() == USB_CLASS_VIDEO) {
-                for (int e = 0; e < intf.getEndpointCount(); e++) {
-                    UsbEndpoint ep = intf.getEndpoint(e);
-                    if (ep.getDirection() == UsbConstants.USB_DIR_IN
-                            && ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK) {
-                        videoInterface = intf;
-                        bulkInEndpoint = ep;
-                        break;
-                    }
-                }
+            if (intf.getInterfaceClass() == UsbConstants.USB_CLASS_VIDEO) {
+                return true;
             }
-            if (bulkInEndpoint != null) break;
         }
+        return device.getInterfaceCount() > 0;
+    }
+
+    private void setupUsbDevice(UsbDevice device) {
+        releaseUsb();
+        connectedDevice = device;
 
         UsbDeviceConnection connection = usbManager.openDevice(device);
         if (connection == null) {
-            tvStatus.setText("USB Open Failed: " + name);
+            updateStatus("Failed to open USB device");
             return;
         }
+        usbConnection = connection;
 
-        activeConnection = connection;
-
-        if (videoInterface != null && bulkInEndpoint != null) {
-            boolean claimed = connection.claimInterface(videoInterface, true);
-            if (claimed) {
-                claimedInterface = videoInterface;
-                tvStatus.setText("UVC Bulk Ready: " + name);
-                startUsbBulkReader(connection, bulkInEndpoint, name);
-                return;
+        for (int i = 0; i < device.getInterfaceCount(); i++) {
+            UsbInterface intf = device.getInterface(i);
+            for (int e = 0; e < intf.getEndpointCount(); e++) {
+                UsbEndpoint ep = intf.getEndpoint(e);
+                if (ep.getDirection() == UsbConstants.USB_DIR_IN
+                        && ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                    if (connection.claimInterface(intf, true)) {
+                        videoInterface = intf;
+                        bulkInEndpoint = ep;
+                        startBulkReader();
+                        return;
+                    }
+                }
             }
         }
 
-        tvStatus.setText("USB Connected (No Bulk Endpoint): " + name);
-        drawPlaceholderOnSurface("Connected: " + name + "\nWaiting for UVC stream frames...");
+        updateStatus("USB Connected (No Bulk Endpoint)");
     }
 
-    private void startUsbBulkReader(UsbDeviceConnection connection, UsbEndpoint endpoint, String name) {
-        isStreaming.set(true);
-        streamThread = new Thread(() -> {
-            int packetSize = Math.max(endpoint.getMaxPacketSize(), 4096);
-            byte[] buffer = new byte[packetSize * 4];
+    private void startBulkReader() {
+        stopBulkReader();
+        isReading.set(true);
+        readerThread = new Thread(() -> {
+            byte[] buffer = new byte[16384];
             long totalBytes = 0;
-
-            while (isStreaming.get()) {
-                int bytesRead = connection.bulkTransfer(endpoint, buffer, buffer.length, 200);
-                if (bytesRead > 0) {
-                    totalBytes += bytesRead;
-                    final long kbRead = totalBytes / 1024;
-                    runOnUiThread(() -> tvStatus.setText(name + " | Stream: " + kbRead + " KB"));
+            while (isReading.get() && usbConnection != null && bulkInEndpoint != null) {
+                int read = usbConnection.bulkTransfer(bulkInEndpoint, buffer, buffer.length, 200);
+                if (read > 0) {
+                    totalBytes += read;
+                    final long kb = totalBytes / 1024;
+                    runOnUiThread(() -> updateStatus("UVC Bulk Ready... (" + kb + " KB)"));
                 }
             }
         });
-        streamThread.start();
+        readerThread.start();
     }
 
-    private void stopUsbStream() {
-        isStreaming.set(false);
-        if (streamThread != null) {
+    private void stopBulkReader() {
+        isReading.set(false);
+        if (readerThread != null) {
             try {
-                streamThread.join(300);
+                readerThread.join(300);
             } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
             }
-            streamThread = null;
-        }
-        if (activeConnection != null && claimedInterface != null) {
-            try {
-                activeConnection.releaseInterface(claimedInterface);
-            } catch (Exception ignored) {
-            }
-            claimedInterface = null;
-        }
-        if (activeConnection != null) {
-            try {
-                activeConnection.close();
-            } catch (Exception ignored) {
-            }
-            activeConnection = null;
+            readerThread = null;
         }
     }
 
-    private void drawPlaceholderOnSurface(String message) {
-        if (surfaceHolder == null || !surfaceHolder.getSurface().isValid()) return;
-        Canvas canvas = null;
-        try {
-            canvas = surfaceHolder.lockCanvas();
-            if (canvas != null) {
-                canvas.drawColor(Color.BLACK);
-                Paint paint = new Paint();
-                paint.setColor(Color.GREEN);
-                paint.setTextSize(36f);
-                paint.setAntiAlias(true);
-                canvas.drawText(message, 40f, 120f, paint);
+    private void releaseUsb() {
+        stopBulkReader();
+        if (usbConnection != null) {
+            if (videoInterface != null) {
+                usbConnection.releaseInterface(videoInterface);
+                videoInterface = null;
             }
-        } finally {
-            if (canvas != null) {
-                surfaceHolder.unlockCanvasAndPost(canvas);
-            }
+            usbConnection.close();
+            usbConnection = null;
         }
+        bulkInEndpoint = null;
+        connectedDevice = null;
     }
 
-    private void checkAndRequestPermissions() {
-        List<String> needed = new ArrayList<>();
-
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-                != PackageManager.PERMISSION_GRANTED) {
-            needed.add(Manifest.permission.CAMERA);
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                != PackageManager.PERMISSION_GRANTED) {
-            needed.add(Manifest.permission.RECORD_AUDIO);
-        }
-
-        if (!needed.isEmpty()) {
-            ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), REQ_PERMISSIONS);
-        }
+    private void updateStatus(String msg) {
+        statusText.setText(msg);
     }
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        drawPlaceholderOnSurface("Surface Ready - Connect HDMI Capture Card");
+        guideOverlay.setVisibility(View.VISIBLE);
     }
 
     @Override
@@ -307,6 +315,15 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        stopUsbStream();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        releaseUsb();
+        try {
+            unregisterReceiver(usbReceiver);
+        } catch (IllegalArgumentException ignored) {
+        }
     }
 }
