@@ -5,13 +5,17 @@
     android:background="#000000"
     android:keepScreenOn="true">
 
-    <!-- Live HDMI Capture Card Video Surface -->
     <FrameLayout
         android:id="@+id/camera_container"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent">
 
-    <!-- Top Control Bar -->
+        <SurfaceView
+            android:id="@+id/uvc_surface_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </FrameLayout>
+
     <LinearLayout
         android:id="@+id/top_bar"
         android:layout_width="match_parent"
@@ -40,14 +44,6 @@
             android:textSize="12sp" />
 
         <Button
-            android:id="@+id/btn_snapshot"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:layout_marginEnd="6dp"
-            android:text="Photo"
-            android:textSize="12sp" />
-
-        <Button
             android:id="@+id/btn_fullscreen"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
@@ -55,7 +51,6 @@
             android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- Center Connection Guide -->
     <LinearLayout
         android:id="@+id/guide_box"
         android:layout_width="wrap_content"
@@ -79,7 +74,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:gravity="center"
-            android:text="1. DVR / NVR / XVR ka HDMI Out -> Capture Card mein lagayein\n2. Capture Card ko Type-C OTG se Phone mein lagayein\n3. Phone Settings mein OTG Connection ON rakhein"
+            android:text="1. DVR / NVR ka HDMI Out -> Capture Card mein lagayein\n2. Capture Card ko Type-C OTG se Phone mein lagayein\n3. Phone Settings mein OTG Connection ON rakhein"
             android:textColor="#FFFFFF"
             android:textSize="13sp" />
     </LinearLayout>
