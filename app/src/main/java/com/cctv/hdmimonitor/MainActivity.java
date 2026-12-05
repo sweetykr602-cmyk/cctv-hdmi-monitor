@@ -20,11 +20,15 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.animation.OvershootInterpolator;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -41,6 +45,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends AppCompatActivity implements SurfaceHolder.Callback {
 
     private static final String ACTION_USB_PERMISSION = "com.cctv.hdmimonitor.USB_PERMISSION";
+    private static final long SPLASH_DURATION_MS = 1800L;
 
     private UsbManager usbManager;
     private UsbDevice connectedDevice;
@@ -51,11 +56,17 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
     private SurfaceView videoSurface;
     private LinearLayout guideOverlay;
     private LinearLayout topBar;
+    private LinearLayout splashOverlay;
+    private ImageView splashIcon;
+    private TextView splashTitle;
+    private View splashLine;
+    private TextView splashSubtext;
     private TextView statusText;
     private Button btnRotate;
     private Button btnSnap;
     private Button btnHideBar;
 
+    private final Handler splashHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean isReading = new AtomicBoolean(false);
     private Thread readerThread;
     private boolean isPortrait = true;
@@ -94,6 +105,11 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
         videoSurface = findViewById(R.id.video_surface);
         guideOverlay = findViewById(R.id.guide_overlay);
         topBar = findViewById(R.id.top_bar);
+        splashOverlay = findViewById(R.id.splash_overlay);
+        splashIcon = findViewById(R.id.splash_icon);
+        splashTitle = findViewById(R.id.splash_title);
+        splashLine = findViewById(R.id.splash_line);
+        splashSubtext = findViewById(R.id.splash_subtext);
         statusText = findViewById(R.id.status_text);
         btnRotate = findViewById(R.id.btn_rotate);
         btnSnap = findViewById(R.id.btn_snap);
@@ -128,7 +144,63 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
             registerReceiver(usbReceiver, filter);
         }
 
+        playSplashAnimation();
         scanAndConnectUsb();
+    }
+
+    private void playSplashAnimation() {
+        splashOverlay.setVisibility(View.VISIBLE);
+        splashOverlay.setAlpha(1f);
+
+        splashIcon.setScaleX(0.6f);
+        splashIcon.setScaleY(0.6f);
+        splashIcon.setAlpha(0f);
+        splashIcon.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .alpha(1f)
+                .setDuration(600)
+                .setInterpolator(new OvershootInterpolator())
+                .start();
+
+        splashTitle.setTranslationY(36f);
+        splashTitle.setScaleX(0.8f);
+        splashTitle.setScaleY(0.8f);
+        splashTitle.setAlpha(0f);
+        splashTitle.animate()
+                .translationY(0f)
+                .scaleX(1.05f)
+                .scaleY(1.05f)
+                .alpha(1f)
+                .setStartDelay(200)
+                .setDuration(650)
+                .setInterpolator(new OvershootInterpolator())
+                .start();
+
+        splashLine.setScaleX(0f);
+        splashLine.setAlpha(0f);
+        splashLine.animate()
+                .scaleX(1f)
+                .alpha(1f)
+                .setStartDelay(450)
+                .setDuration(500)
+                .start();
+
+        splashSubtext.setAlpha(0f);
+        splashSubtext.animate()
+                .alpha(1f)
+                .setStartDelay(550)
+                .setDuration(450)
+                .start();
+
+        splashHandler.postDelayed(() -> splashOverlay.animate()
+                .alpha(0f)
+                .setDuration(400)
+                .withEndAction(() -> {
+                    splashOverlay.setVisibility(View.GONE);
+                    topBar.setVisibility(View.VISIBLE);
+                })
+                .start(), SPLASH_DURATION_MS);
     }
 
     private void captureSnapshot() {
@@ -320,6 +392,7 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        splashHandler.removeCallbacksAndMessages(null);
         releaseUsb();
         try {
             unregisterReceiver(usbReceiver);
