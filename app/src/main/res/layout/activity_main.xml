@@ -46,7 +46,8 @@
         android:background="#88000000"
         android:gravity="end|center_vertical"
         android:orientation="horizontal"
-        android:padding="8dp">
+        android:padding="8dp"
+        android:visibility="invisible">
 
         <Button
             android:id="@+id/btn_rotate"
@@ -67,6 +68,62 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:text="Hide Bar" />
+    </LinearLayout>
+
+    <!-- Stylish Opening Splash Screen -->
+    <LinearLayout
+        android:id="@+id/splash_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#07151C"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <ImageView
+            android:id="@+id/splash_icon"
+            android:layout_width="96dp"
+            android:layout_height="96dp"
+            android:contentDescription="@string/app_name"
+            android:src="@mipmap/ic_launcher" />
+
+        <TextView
+            android:id="@+id/splash_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:letterSpacing="0.18"
+            android:text="SANJEET"
+            android:textColor="#00FF88"
+            android:textSize="34sp"
+            android:textStyle="bold" />
+
+        <View
+            android:id="@+id/splash_line"
+            android:layout_width="160dp"
+            android:layout_height="2dp"
+            android:layout_marginTop="8dp"
+            android:background="#00E5FF" />
+
+        <ProgressBar
+            android:id="@+id/splash_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="190dp"
+            android:layout_height="6dp"
+            android:layout_marginTop="24dp"
+            android:indeterminate="true" />
+
+        <TextView
+            android:id="@+id/splash_subtext"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:letterSpacing="0.08"
+            android:text="INITIALIZING CAMLINK HDMI..."
+            android:textColor="#80DEEA"
+            android:textSize="12sp" />
     </LinearLayout>
 
 </FrameLayout>
