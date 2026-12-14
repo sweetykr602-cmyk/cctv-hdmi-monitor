@@ -1,4 +1,4 @@
- package com.cctv.hdmimonitor;
+package com.cctv.hdmimonitor;
 
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
@@ -69,7 +69,7 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
     private final Handler splashHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean isReading = new AtomicBoolean(false);
     private Thread readerThread;
-    private boolean isPortrait = true;
+    private boolean isPortrait = false;
 
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override
@@ -287,11 +287,13 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
                         setupUsbDevice(device);
                     } else {
                         updateStatus("Requesting USB permission...");
-                        int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                                ? PendingIntent.FLAG_MUTABLE
+                        Intent permIntent = new Intent(ACTION_USB_PERMISSION);
+                        permIntent.setPackage(getPackageName());
+                        int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                                ? PendingIntent.FLAG_IMMUTABLE
                                 : 0;
                         PendingIntent permissionIntent = PendingIntent.getBroadcast(
-                                this, 0, new Intent(ACTION_USB_PERMISSION), flags);
+                                this, 0, permIntent, flags);
                         usbManager.requestPermission(device, permissionIntent);
                     }
                     return;
@@ -347,7 +349,8 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
                 }
             }
 
-            updateStatus("USB Connected (" + device.getProductName() + ")");
+            String name = device.getProductName() != null ? device.getProductName() : "USB Capture Card";
+            updateStatus("USB Connected (" + name + ")");
         } catch (Exception e) {
             updateStatus("USB setup error: " + e.getMessage());
         }
