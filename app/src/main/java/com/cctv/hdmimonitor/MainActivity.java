@@ -70,6 +70,7 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
     private final AtomicBoolean isReading = new AtomicBoolean(false);
     private Thread readerThread;
     private boolean isPortrait = false;
+    private boolean isRequestingPermission = false;
 
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override
@@ -78,16 +79,19 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
             String action = intent.getAction();
             try {
                 if (ACTION_USB_PERMISSION.equals(action)) {
+                    isRequestingPermission = false;
                     UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                     boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
                     if (granted && device != null) {
                         setupUsbDevice(device);
                     } else {
-                        updateStatus("USB permission denied");
+                        updateStatus("USB permission denied (Tap to retry)");
                     }
                 } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
+                    isRequestingPermission = false;
                     scanAndConnectUsb();
                 } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                    isRequestingPermission = false;
                     UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                     if (device != null && connectedDevice != null
                             && device.getDeviceName().equals(connectedDevice.getDeviceName())) {
@@ -96,6 +100,7 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
                     }
                 }
             } catch (Exception e) {
+                isRequestingPermission = false;
                 updateStatus("USB event error: " + e.getMessage());
             }
         }
@@ -133,6 +138,11 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
         btnSnap.setOnClickListener(v -> captureSnapshot());
 
         btnHideBar.setOnClickListener(v -> topBar.setVisibility(View.GONE));
+
+        statusText.setOnClickListener(v -> {
+            isRequestingPermission = false;
+            scanAndConnectUsb();
+        });
 
         guideOverlay.setOnClickListener(v -> {
             if (topBar.getVisibility() != View.VISIBLE) {
@@ -284,8 +294,10 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
             for (UsbDevice device : deviceList.values()) {
                 if (device != null && isLikelyVideoCaptureDevice(device)) {
                     if (usbManager.hasPermission(device)) {
+                        isRequestingPermission = false;
                         setupUsbDevice(device);
-                    } else {
+                    } else if (!isRequestingPermission) {
+                        isRequestingPermission = true;
                         updateStatus("Requesting USB permission...");
                         Intent permIntent = new Intent(ACTION_USB_PERMISSION);
                         permIntent.setPackage(getPackageName());
@@ -301,6 +313,7 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
             }
             updateStatus("No HDMI Capture Card found");
         } catch (Exception e) {
+            isRequestingPermission = false;
             updateStatus("Scan error: " + e.getMessage());
         }
     }
