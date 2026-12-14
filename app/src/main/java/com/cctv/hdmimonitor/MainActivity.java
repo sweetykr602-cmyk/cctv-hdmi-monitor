@@ -1,4 +1,4 @@
-package com.cctv.hdmimonitor;
+ package com.cctv.hdmimonitor;
 
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
@@ -74,23 +74,29 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            if (intent == null || intent.getAction() == null) return;
             String action = intent.getAction();
-            if (ACTION_USB_PERMISSION.equals(action)) {
-                UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
-                boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
-                if (granted && device != null) {
-                    setupUsbDevice(device);
-                } else {
-                    updateStatus("USB permission denied");
+            try {
+                if (ACTION_USB_PERMISSION.equals(action)) {
+                    UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                    boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                    if (granted && device != null) {
+                        setupUsbDevice(device);
+                    } else {
+                        updateStatus("USB permission denied");
+                    }
+                } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
+                    scanAndConnectUsb();
+                } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                    UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                    if (device != null && connectedDevice != null
+                            && device.getDeviceName().equals(connectedDevice.getDeviceName())) {
+                        releaseUsb();
+                        updateStatus("HDMI Capture Card disconnected");
+                    }
                 }
-            } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
-                scanAndConnectUsb();
-            } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
-                UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
-                if (device != null && device.equals(connectedDevice)) {
-                    releaseUsb();
-                    updateStatus("HDMI Capture Card disconnected");
-                }
+            } catch (Exception e) {
+                updateStatus("USB event error: " + e.getMessage());
             }
         }
     };
@@ -149,6 +155,7 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
     }
 
     private void playSplashAnimation() {
+        if (splashOverlay == null) return;
         splashOverlay.setVisibility(View.VISIBLE);
         splashOverlay.setAlpha(1f);
 
@@ -193,14 +200,17 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
                 .setDuration(450)
                 .start();
 
-        splashHandler.postDelayed(() -> splashOverlay.animate()
-                .alpha(0f)
-                .setDuration(400)
-                .withEndAction(() -> {
-                    splashOverlay.setVisibility(View.GONE);
-                    topBar.setVisibility(View.VISIBLE);
-                })
-                .start(), SPLASH_DURATION_MS);
+        splashHandler.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            splashOverlay.animate()
+                    .alpha(0f)
+                    .setDuration(400)
+                    .withEndAction(() -> {
+                        splashOverlay.setVisibility(View.GONE);
+                        topBar.setVisibility(View.VISIBLE);
+                    })
+                    .start();
+        }, SPLASH_DURATION_MS);
     }
 
     private void captureSnapshot() {
@@ -260,29 +270,37 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
     }
 
     private void scanAndConnectUsb() {
-        HashMap<String, UsbDevice> deviceList = usbManager.getDeviceList();
-        if (deviceList == null || deviceList.isEmpty()) {
-            updateStatus("Waiting for HDMI Capture Card...");
+        if (usbManager == null) {
+            updateStatus("USB service unavailable");
             return;
         }
-
-        for (UsbDevice device : deviceList.values()) {
-            if (isLikelyVideoCaptureDevice(device)) {
-                if (usbManager.hasPermission(device)) {
-                    setupUsbDevice(device);
-                } else {
-                    updateStatus("Requesting USB permission...");
-                    int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                            ? PendingIntent.FLAG_MUTABLE
-                            : 0;
-                    PendingIntent permissionIntent = PendingIntent.getBroadcast(
-                            this, 0, new Intent(ACTION_USB_PERMISSION), flags);
-                    usbManager.requestPermission(device, permissionIntent);
-                }
+        try {
+            HashMap<String, UsbDevice> deviceList = usbManager.getDeviceList();
+            if (deviceList == null || deviceList.isEmpty()) {
+                updateStatus("Waiting for HDMI Capture Card...");
                 return;
             }
+
+            for (UsbDevice device : deviceList.values()) {
+                if (device != null && isLikelyVideoCaptureDevice(device)) {
+                    if (usbManager.hasPermission(device)) {
+                        setupUsbDevice(device);
+                    } else {
+                        updateStatus("Requesting USB permission...");
+                        int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                                ? PendingIntent.FLAG_MUTABLE
+                                : 0;
+                        PendingIntent permissionIntent = PendingIntent.getBroadcast(
+                                this, 0, new Intent(ACTION_USB_PERMISSION), flags);
+                        usbManager.requestPermission(device, permissionIntent);
+                    }
+                    return;
+                }
+            }
+            updateStatus("No HDMI Capture Card found");
+        } catch (Exception e) {
+            updateStatus("Scan error: " + e.getMessage());
         }
-        updateStatus("No HDMI Capture Card found");
     }
 
     private boolean isLikelyVideoCaptureDevice(UsbDevice device) {
@@ -291,7 +309,7 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
         }
         for (int i = 0; i < device.getInterfaceCount(); i++) {
             UsbInterface intf = device.getInterface(i);
-            if (intf.getInterfaceClass() == UsbConstants.USB_CLASS_VIDEO) {
+            if (intf != null && intf.getInterfaceClass() == UsbConstants.USB_CLASS_VIDEO) {
                 return true;
             }
         }
@@ -299,33 +317,40 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
     }
 
     private void setupUsbDevice(UsbDevice device) {
-        releaseUsb();
-        connectedDevice = device;
+        if (device == null) return;
+        try {
+            releaseUsb();
+            connectedDevice = device;
 
-        UsbDeviceConnection connection = usbManager.openDevice(device);
-        if (connection == null) {
-            updateStatus("Failed to open USB device");
-            return;
-        }
-        usbConnection = connection;
+            UsbDeviceConnection connection = usbManager.openDevice(device);
+            if (connection == null) {
+                updateStatus("Failed to open USB device");
+                return;
+            }
+            usbConnection = connection;
 
-        for (int i = 0; i < device.getInterfaceCount(); i++) {
-            UsbInterface intf = device.getInterface(i);
-            for (int e = 0; e < intf.getEndpointCount(); e++) {
-                UsbEndpoint ep = intf.getEndpoint(e);
-                if (ep.getDirection() == UsbConstants.USB_DIR_IN
-                        && ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK) {
-                    if (connection.claimInterface(intf, true)) {
-                        videoInterface = intf;
-                        bulkInEndpoint = ep;
-                        startBulkReader();
-                        return;
+            for (int i = 0; i < device.getInterfaceCount(); i++) {
+                UsbInterface intf = device.getInterface(i);
+                if (intf == null) continue;
+                for (int e = 0; e < intf.getEndpointCount(); e++) {
+                    UsbEndpoint ep = intf.getEndpoint(e);
+                    if (ep != null
+                            && ep.getDirection() == UsbConstants.USB_DIR_IN
+                            && ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                        if (connection.claimInterface(intf, true)) {
+                            videoInterface = intf;
+                            bulkInEndpoint = ep;
+                            startBulkReader();
+                            return;
+                        }
                     }
                 }
             }
-        }
 
-        updateStatus("USB Connected (No Bulk Endpoint)");
+            updateStatus("USB Connected (" + device.getProductName() + ")");
+        } catch (Exception e) {
+            updateStatus("USB setup error: " + e.getMessage());
+        }
     }
 
     private void startBulkReader() {
@@ -334,13 +359,17 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
         readerThread = new Thread(() -> {
             byte[] buffer = new byte[16384];
             long totalBytes = 0;
-            while (isReading.get() && usbConnection != null && bulkInEndpoint != null) {
-                int read = usbConnection.bulkTransfer(bulkInEndpoint, buffer, buffer.length, 200);
-                if (read > 0) {
-                    totalBytes += read;
-                    final long kb = totalBytes / 1024;
-                    runOnUiThread(() -> updateStatus("UVC Bulk Ready... (" + kb + " KB)"));
+            try {
+                while (isReading.get() && usbConnection != null && bulkInEndpoint != null) {
+                    int read = usbConnection.bulkTransfer(bulkInEndpoint, buffer, buffer.length, 200);
+                    if (read > 0) {
+                        totalBytes += read;
+                        final long kb = totalBytes / 1024;
+                        updateStatus("UVC Bulk Ready... (" + kb + " KB)");
+                    }
                 }
+            } catch (Exception e) {
+                updateStatus("USB read stopped: " + e.getMessage());
             }
         });
         readerThread.start();
@@ -360,25 +389,35 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
 
     private void releaseUsb() {
         stopBulkReader();
-        if (usbConnection != null) {
-            if (videoInterface != null) {
-                usbConnection.releaseInterface(videoInterface);
-                videoInterface = null;
+        try {
+            if (usbConnection != null) {
+                if (videoInterface != null) {
+                    usbConnection.releaseInterface(videoInterface);
+                    videoInterface = null;
+                }
+                usbConnection.close();
+                usbConnection = null;
             }
-            usbConnection.close();
-            usbConnection = null;
+        } catch (Exception ignored) {
         }
         bulkInEndpoint = null;
         connectedDevice = null;
     }
 
     private void updateStatus(String msg) {
-        statusText.setText(msg);
+        if (statusText == null) return;
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                statusText.setText(msg);
+            }
+        });
     }
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        guideOverlay.setVisibility(View.VISIBLE);
+        if (guideOverlay != null) {
+            guideOverlay.setVisibility(View.VISIBLE);
+        }
     }
 
     @Override
