@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- HDMI Capture Card VID=13407, PID=8457 -->
+    <usb-device vendor-id="13407" product-id="8457" />
     <!-- USB Video Class (UVC) Capture Cards -->
     <usb-device class="14" subclass="1" />
     <usb-device class="14" subclass="2" />
